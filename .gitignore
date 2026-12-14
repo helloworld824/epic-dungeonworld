@@ -1,0 +1,10 @@
+/dist/
+/output/
+/*.pdf
+/리뉴얼 던월/
+/node_modules/
+/.env
+/.env.*
+/test-results/
+/playwright-report/
+*.log
