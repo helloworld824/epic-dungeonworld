@@ -1,4 +1,5 @@
 import { escape, inline, actionCard } from './guide.mjs';
+import { detailButtons, restoreDetails } from './details.mjs';
 import {
   abilities, abilityKeys, array, startingScores, characterStats, modifier,
   activeGrowth, validGrowth, chooseGrowth, commonActions, spellList,
@@ -24,7 +25,7 @@ const classNotes = {
   ranger: '동물 동료의 이름·종류·특성·훈련',
   bard: '음유시인의 지식 분야와 다중직업 선택',
   cleric: '신의 이름·영역·교리, 기도 및 준비 주문',
-  wizard: '주문책과 준비 주문',
+  wizard: '마법 연구와 의식',
   druid: '고향과 익숙한 동물 형태',
   barbarian: '고향과 떠난 이유, 여행의 기념물',
 };
@@ -52,6 +53,7 @@ function newSheet(spec) {
   return {
     id: crypto.randomUUID(), name: '', classId: spec.id, race: spec.races[0]?.name, level: 1,
     base: startingScores(spec), increases: {}, growth: {}, gear: {}, relation: [],
+    spellbook: [], prepared: [],
     alignment: '', goal: '', appearance: '', notes: '', avatar: '', xp: 0, currentHp: '',
   };
 }
@@ -64,39 +66,93 @@ function profileAction(action) {
   };
 }
 
+function spellbookSlots(draft, spec) {
+  const slots = [1, 1, 1];
+  for (let level = 2; level <= draft.level; level += 1) slots.push(level);
+  const growth = Object.entries(validGrowth(draft.growth, draft.level, spec));
+  const expanded = growth.find(([, name]) => name === '확장 주문책');
+  if (expanded) slots.push(Number(expanded[0]));
+  return slots.sort((a, b) => b - a);
+}
+
+function fitsSpellbook(spells, slots) {
+  return spells.map((spell) => spell.level).sort((a, b) => b - a)
+    .every((level, index) => level <= (slots[index] ?? 0));
+}
+
 function spellsFor(draft, spec, chapters) {
   const all = spellList(chapters, spec.id).filter((spell) => spell.level <= draft.level)
     .map((spell) => ({ ...spell, free: spell.level === 0 ||
       (spec.id === 'wizard' && draft.race === '엘프' && spell.name === '마법 감지') }));
   const free = all.filter((spell) => spell.free);
-  const known = all.filter((spell) => !spell.free && (spec.id === 'cleric' || draft.spellbook?.includes(spell.name)));
-  const prepared = known.filter((spell) => draft.prepared?.includes(spell.name));
-  return { all, free, known, prepared, used: prepared.reduce((sum, spell) => sum + spell.level, 0) };
+  const available = all.filter((spell) => !spell.free);
+  const slots = spec.id === 'wizard' ? spellbookSlots(draft, spec) : [];
+  const known = spec.id === 'wizard' ? [] : available;
+  if (spec.id === 'wizard') {
+    for (const name of new Set(draft.spellbook ?? [])) {
+      const spell = available.find((entry) => entry.name === name);
+      if (spell && fitsSpellbook([...known, spell], slots)) known.push(spell);
+    }
+  }
+  const budget = draft.level + 1;
+  let used = 0;
+  const prepared = [];
+  for (const name of new Set(draft.prepared ?? [])) {
+    const spell = known.find((entry) => entry.name === name);
+    if (!spell || used + spell.level > budget) continue;
+    prepared.push(spell);
+    used += spell.level;
+  }
+  return { available, free, known, prepared, slots, budget, used };
 }
 
-function spellEditor(draft, spec, chapters) {
-  if (!['wizard', 'cleric'].includes(spec.id)) return '';
-  const { all, free, known, prepared, used } = spellsFor(draft, spec, chapters);
-  const learned = known.map((spell) => spell.name);
-  const held = prepared.map((spell) => spell.name);
-  const canLearn = (spell) => {
-    const next = [...known, spell];
-    if (next.length > draft.level + 2) return false;
-    return next.every(({ level }) => level < 2 || next.filter((move) => move.level >= level).length <= draft.level - level + 1);
-  };
-  const checkbox = (spell, kind, checked, disabled) => `<div class="move-option">
+function spellCheckbox(spell, kind, checked, disabled, chapters) {
+  return `<div class="move-option">
     <label class="choice"><input type="checkbox" data-spell="${kind}" value="${escape(spell.name)}"
     ${checked ? ' checked' : ''}${disabled ? ' disabled' : ''}><span><strong>${escape(spell.name)}</strong><small>${spell.level}레벨</small></span></label>
     <details><summary>효과 보기</summary><p>${inline(spell.description, chapters)}</p></details></div>`;
+}
+
+function preparationChoices({ known, prepared, used, budget }, chapters) {
+  return known.map((spell) => {
+    const checked = prepared.includes(spell);
+    return spellCheckbox(spell, 'prepare', checked, !checked && used + spell.level > budget, chapters);
+  }).join('');
+}
+
+function wizardSpellbook(draft, spec, chapters) {
+  const spells = spellsFor(draft, spec, chapters);
+  const { available, free, known, slots, used, budget } = spells;
+  const levels = [...new Set(available.map((spell) => spell.level))];
+  return `<section class="panel" id="wizard-spellbook" aria-labelledby="wizard-spellbook-title" tabindex="-1">
+    <div class="detail-heading"><h2 id="wizard-spellbook-title">마법서</h2>
+      <span class="tag">일반 주문 ${known.length} / ${slots.length}개 기록</span></div>
+    <p class="hint">1레벨에는 주문 3개를 기록합니다. 레벨이 오를 때마다 그 레벨 이하의 주문을 하나씩 더 고를 수 있습니다.</p>
+    <p class="hint">자동 기록·준비되는 소마법 · ${free.map((spell) => escape(spell.name)).join(', ')}</p>
+    ${levels.map((level) => `<fieldset class="choice-set">
+      <legend>마법서에 기록할 ${level}레벨 주문</legend>
+      <div class="choices">${available.filter((spell) => spell.level === level).map((spell) => {
+        const checked = known.includes(spell);
+        return spellCheckbox(spell, 'learn', checked, !checked && !fitsSpellbook([...known, spell], slots), chapters);
+      }).join('')}</div>
+    </fieldset>`).join('')}
+    <fieldset class="choice-set">
+      <legend>준비 주문 · ${used} / ${budget}레벨</legend>
+      ${known.length ? `<div class="choices">${preparationChoices(spells, chapters)}</div>`
+        : '<p class="hint">위에서 마법서에 주문을 기록하면 여기에서 준비할 수 있습니다.</p>'}
+    </fieldset>
+    <p class="hint">확장 주문책을 고르면 해당 레벨의 기록 칸이 하나 더 생깁니다. 준비 시 주문 레벨을 조정하는 성장 효과는 메모에 기록할 수 있습니다.</p>
+  </section>`;
+}
+
+function clericSpells(draft, spec, chapters) {
+  const spells = spellsFor(draft, spec, chapters);
+  const { free, used, budget } = spells;
   return `<section class="panel"><h2>주문</h2>
     <p class="hint">무료 주문 · ${free.map((spell) => escape(spell.name)).join(', ')}</p>
-    ${spec.id === 'wizard' ? `<details class="inline-details"><summary>주문책 · ${known.length} / ${draft.level + 2}개</summary>
-      <div class="choices">${all.filter((spell) => !spell.free).map((spell) => checkbox(spell, 'learn', learned.includes(spell.name),
-        !learned.includes(spell.name) && !canLearn(spell))).join('')}</div></details>` : ''}
-    <details class="inline-details"><summary>준비 주문 · ${used} / ${draft.level + 1}레벨</summary>
-      <div class="choices">${known.map((spell) => checkbox(spell, 'prepare', held.includes(spell.name),
-        !held.includes(spell.name) && used + spell.level > draft.level + 1)).join('')}</div>
-      ${known.length ? '' : '<p class="hint">주문책에 주문을 먼저 추가하세요.</p>'}</details>
+    <details class="inline-details"><summary>준비 주문 · ${used} / ${budget}레벨</summary>
+      <div class="choices">${preparationChoices(spells, chapters)}</div>
+    </details>
     <p class="hint">성장 액션으로 얻는 추가 주문이나 주문 레벨 조정은 직업 선택 메모에 기록할 수 있습니다.</p></section>`;
 }
 
@@ -229,13 +285,15 @@ export function renderCharacter(root, chapters, classes, id) {
     const stats = characterStats(draft, spec);
     const alignments = spec.gear.find((entry) => entry.name === '성향')?.description
       .split(' / ').map((entry) => entry.split(':')[0]) ?? [];
-    root.innerHTML = `<div class="editor-head">
-      <h1>캐릭터 시트</h1><p class="lead">직업과 레벨을 고르고 필요한 액션을 체크하세요. 완성한 시트는 이 브라우저에 저장됩니다.</p>
+    root.innerHTML = `<div data-detail-scope="character"><div class="editor-head">
+      <div class="detail-heading"><h1>캐릭터 시트</h1>${detailButtons()}</div>
+      <p class="lead">직업과 레벨을 고르고 필요한 액션을 체크하세요. 완성한 시트는 이 브라우저에 저장됩니다.</p>
       <div class="toolbar">
         <label class="field">저장된 시트<select data-sheet>${option('', '새 캐릭터', saved.some((item) => item.id === draft.id) ? draft.id : '')}
           ${saved.map((item) => option(item.id, `${item.name || '이름 없는 캐릭터'} · ${classes[item.classId].name} ${item.level}레벨`, draft.id)).join('')}
         </select></label>
         <button class="button secondary" type="button" data-new>새 시트</button>
+        ${spec.id === 'wizard' ? '<button class="button secondary" type="button" data-jump-spellbook aria-controls="wizard-spellbook">마법서 선택</button>' : ''}
         <button class="button" type="button" data-save>시트 저장</button>
       </div><p id="sheet-status" class="status" role="status">${escape(status)}</p>
     </div>
@@ -258,6 +316,7 @@ export function renderCharacter(root, chapters, classes, id) {
           </div><small class="hint">이미지는 정사각형 미리보기로 변환됩니다. 파티에 시트를 공유할 때 함께 표시됩니다.</small></div>
         </div>
       </section>
+      ${spec.id === 'wizard' ? wizardSpellbook(draft, spec, chapters) : ''}
       <section class="panel">
         <h2>능력치</h2><p class="hint">시작 점수 6개를 하나씩 배정합니다. 이미 사용 중인 점수를 고르면 두 능력치가 서로 바뀝니다.</p>
         <div class="scores">${abilityKeys.map((name) => `<label class="field">${abilities[name]} ${name}
@@ -273,7 +332,7 @@ export function renderCharacter(root, chapters, classes, id) {
         <details class="inline-details"><summary>자동으로 받는 기본·종족 액션</summary>
           ${spec.moves.concat(spec.races.filter((race) => race.name === draft.race && race.description)).map((move) => actionCard(move, chapters)).join('')}
         </details>${buildSkillList(draft, spec, chapters)}${spec.id === 'bard' ? bardInputs(draft, spec, classes) : ''}
-      </section>${spellEditor(draft, spec, chapters)}
+      </section>${spec.id === 'cleric' ? clericSpells(draft, spec, chapters) : ''}
       <section class="panel">
         <h2>장비와 인연</h2>
         <details class="inline-details"><summary>${spec.name} 시작 장비 규칙</summary>
@@ -283,7 +342,8 @@ export function renderCharacter(root, chapters, classes, id) {
         <fieldset class="choice-set"><legend>관계 성향 · 2개</legend>${choices('relation', relations, draft.relation, 2)}</fieldset>
         <label class="field">${classNotes[spec.id]} 및 메모<textarea data-field="notes" rows="3" maxlength="1800">${escape(draft.notes)}</textarea></label>
       </section>
-    </div><aside class="editor-side" id="sheet-preview">${sheetPreview(draft, spec, chapters)}</aside></div>`;
+    </div><aside class="editor-side" id="sheet-preview">${sheetPreview(draft, spec, chapters)}</aside></div></div>`;
+    restoreDetails(root.querySelector('[data-detail-scope]'));
     if (focusTarget) {
       const element = [...root.querySelectorAll(focusTarget.selector)].find((target) => target.value === focusTarget.value);
       element?.focus({ preventScroll: true });
@@ -292,10 +352,18 @@ export function renderCharacter(root, chapters, classes, id) {
 
   function preserve(target, selector) {
     const expanded = [...root.querySelectorAll('.inline-details')].map((node) => node.open);
+    const optionDetails = () => [...root.querySelectorAll('.move-option details')].map((detail) => {
+      const input = detail.closest('.move-option').querySelector('input');
+      return [`${input.dataset.spell ?? 'skill'}:${input.value}`, detail];
+    });
+    const openOptions = new Map(optionDetails().map(([key, detail]) => [key, detail.open]));
     render({ selector, value: target.value });
     [...root.querySelectorAll('.inline-details')].forEach((node, i) => {
       if (expanded[i] !== undefined && !selector.includes('field="level"')) node.open = expanded[i];
     });
+    for (const [key, detail] of optionDetails()) {
+      if (openOptions.has(key)) detail.open = openOptions.get(key);
+    }
   }
 
   root.oninput = (event) => {
@@ -303,7 +371,9 @@ export function renderCharacter(root, chapters, classes, id) {
     if (!target.matches('input[data-field], textarea[data-field]')) return;
     draft[target.dataset.field] = target.value;
     if (['name', 'currentHp'].includes(target.dataset.field)) {
-      root.querySelector('#sheet-preview').innerHTML = sheetPreview(draft, classes[draft.classId], chapters);
+      const preview = root.querySelector('#sheet-preview');
+      preview.innerHTML = sheetPreview(draft, classes[draft.classId], chapters);
+      restoreDetails(preview.closest('[data-detail-scope]'), preview);
     }
   };
   root.onchange = async ({ target }) => {
@@ -376,7 +446,8 @@ export function renderCharacter(root, chapters, classes, id) {
     }
     if (target.dataset.spell) {
       const key = target.dataset.spell === 'learn' ? 'spellbook' : 'prepared';
-      const selected = draft[key] ?? [];
+      const spells = spellsFor(draft, classes[draft.classId], chapters);
+      const selected = (key === 'spellbook' ? spells.known : spells.prepared).map((spell) => spell.name);
       draft[key] = target.checked ? [...selected, target.value] : selected.filter((name) => name !== target.value);
       if (key === 'spellbook' && !target.checked) draft.prepared = (draft.prepared ?? []).filter((name) => name !== target.value);
       return preserve(target, `[data-spell="${target.dataset.spell}"]`);
@@ -393,6 +464,11 @@ export function renderCharacter(root, chapters, classes, id) {
     if (target.matches('select[data-field]')) preserve(target, `[data-field="${target.dataset.field}"]`);
   };
   root.onclick = (event) => {
+    if (event.target.closest('[data-jump-spellbook]')) {
+      const book = root.querySelector('#wizard-spellbook');
+      book.scrollIntoView({ block: 'start' });
+      book.focus({ preventScroll: true });
+    }
     if (event.target.closest('[data-new]')) {
       draft = newSheet(classes.fighter);
       status = '새 시트를 열었습니다.';
@@ -404,6 +480,11 @@ export function renderCharacter(root, chapters, classes, id) {
     }
     if (event.target.closest('[data-save]')) {
       try {
+        if (draft.classId === 'wizard' || draft.classId === 'cleric') {
+          const spells = spellsFor(draft, classes[draft.classId], chapters);
+          if (draft.classId === 'wizard') draft.spellbook = spells.known.map((spell) => spell.name);
+          draft.prepared = spells.prepared.map((spell) => spell.name);
+        }
         const next = [structuredClone(draft), ...savedCharacters().filter((item) => item.id !== draft.id)];
         localStorage.setItem(storageKey, JSON.stringify(next));
         saved = next.filter((item) => classes[item.classId]);

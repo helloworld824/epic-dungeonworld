@@ -2,9 +2,11 @@ import { classRules, classSpecs } from './rules.mjs';
 import { renderGuide } from './guide.mjs';
 import { renderCharacter } from './character.mjs';
 import { renderParty } from './party.mjs';
+import { bindDetailButtons } from './details.mjs';
 
 const root = document.querySelector('#app');
 const main = document.querySelector('main');
+bindDetailButtons(root);
 
 async function readJson(file) {
   const result = await fetch(new URL(file, import.meta.url));

@@ -1,4 +1,5 @@
 import { classSpecs, commonActions, commonNames, parseAction } from './rules.mjs';
+import { detailButtons, restoreDetails } from './details.mjs';
 
 export const escape = (value = '') => String(value ?? '').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -51,6 +52,7 @@ const cleanHeading = (text) => text.replace(/^\d+(?:-\d+)?\s*[|.]\s*/, '');
 export function ruleArticle(chapter, key, chapters) {
   const lines = chapter.content.split('\n').filter((line) => !line.startsWith('# '));
   let body = '';
+  let hasDetails = false;
   for (let i = 0; i < lines.length;) {
     const line = lines[i++];
     if (!line.trim()) continue;
@@ -73,6 +75,7 @@ export function ruleArticle(chapter, key, chapters) {
       const action = parseAction(line);
       const isAction = key === 'spells' || classSpecs.some(({ id }) => key === id) || (key === 'core' && commonNames.includes(action?.name));
       if (isAction && action) {
+        hasDetails = true;
         while (lines[i]?.startsWith('- ') && !parseAction(lines[i])) action.extra.push(lines[i++].slice(2));
         body += actionCard(action, chapters);
       } else {
@@ -88,12 +91,15 @@ export function ruleArticle(chapter, key, chapters) {
       body += `<p>${inline(line, chapters)}</p>`;
     }
   }
-  return `<article class="article"><h1>${escape(chapter.title)}</h1>${body}</article>`;
+  return `<article class="article"><div class="detail-heading"><h1>${escape(chapter.title)}</h1>
+    ${hasDetails ? detailButtons() : ''}
+  </div>${body}</article>`;
 }
 
 function quickGuide(chapters) {
   return `<section class="action-section" id="common-actions">
-    <div class="section-head"><h2>공통 기본 액션</h2><p class="muted">액션을 누르면 발동 조건과 판정 결과를 볼 수 있습니다.</p></div>
+    <div class="section-head"><div class="detail-heading"><h2>공통 기본 액션</h2>${detailButtons()}</div>
+      <p class="muted">액션을 누르면 발동 조건과 판정 결과를 볼 수 있습니다.</p></div>
     <div class="action-grid">${commonActions(chapters).map((action) => actionCard(action, chapters)).join('')}</div>
   </section>
   <section>
@@ -135,14 +141,16 @@ export function renderGuide(root, chapters, section) {
       </details>`).join('')}
       </details>
     </aside>
-    <div class="main-column" id="guide-content">${active ? ruleArticle(chapters[active], active, chapters) : quickGuide(chapters)}</div></div>`;
+    <div class="main-column" id="guide-content" data-detail-scope="guide">${active ? ruleArticle(chapters[active], active, chapters) : quickGuide(chapters)}</div></div>`;
   const box = root.querySelector('#rules-search');
   const content = root.querySelector('#guide-content');
   const original = content.innerHTML;
+  restoreDetails(content);
   box.addEventListener('input', () => {
     const term = box.value.trim().toLocaleLowerCase();
     if (!term) {
       content.innerHTML = original;
+      restoreDetails(content);
       return;
     }
     const rows = [];

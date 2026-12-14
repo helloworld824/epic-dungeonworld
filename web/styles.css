@@ -116,6 +116,10 @@ tbody tr:nth-child(even) { background: #f0f3ed; }
 .button.secondary { background: var(--white); color: var(--forest); border-color: var(--line); }
 .button.secondary:hover:not(:disabled) { background: var(--wash); color: var(--forest); }
 .button:disabled { opacity: .52; }
+.detail-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin-bottom: .65rem; }
+.detail-heading > :is(h1, h2) { margin-bottom: 0; }
+.detail-controls { display: flex; flex-wrap: wrap; gap: .4rem; }
+.detail-controls .button { min-height: 2.2rem; padding: .35rem .65rem; font-size: .82rem; }
 .button.text { border-color: transparent; background: transparent; color: var(--forest); }
 .button.text:hover:not(:disabled) { color: var(--forest); background: var(--wash); }
 label.field, .field { display: grid; gap: .28rem; font-size: .9rem; font-weight: 750; min-width: 0; }

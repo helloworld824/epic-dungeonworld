@@ -90,6 +90,22 @@ test('prepared spells appear in the shared action list with the correct ability'
   assert.ok(!sheet.actions.some((move) => move.name === '경보'));
 });
 
+test('wizard book honors acquisition levels and Expanded Spellbook, then enforces preparation budget', () => {
+  const wizard = classes.wizard;
+  const draft = {
+    name: '길', race: '인간', level: 3, base: startingScores(wizard), increases: {}, currentHp: '',
+    spellbook: ['마법 화살', '경보', '정령 접촉', '투명화', '시간을 보는 눈', '화염구'],
+    prepared: ['화염구', '경보', '마법 화살'],
+  };
+  const names = (growth) => sharedCharacter({ ...draft, growth }, wizard, chapters).actions.map(({ name }) => name);
+  assert.ok(!names({}).includes('화염구'));
+  assert.ok(!names({ 2: '확장 주문책' }).includes('화염구'));
+  const expanded = names({ 3: '확장 주문책' });
+  assert.ok(expanded.includes('화염구'));
+  assert.ok(expanded.includes('경보'));
+  assert.ok(!expanded.includes('마법 화살'));
+});
+
 test('rule rendering escapes arbitrary chat and Markdown text', () => {
   assert.equal(inline('<img src=x onerror=alert(1)>'), '&lt;img src=x onerror=alert(1)&gt;');
   assert.doesNotMatch(inline('[이상한 링크](javascript:alert(1))'), /<a/);
